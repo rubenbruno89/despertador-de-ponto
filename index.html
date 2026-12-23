@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Despertador de Ponto</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef1f4;--card:#fff;--tx:#17212b;--mu:#5d6b78;--ln:#d5dce3;--ac:#0b6e69;--on:#fff;--hi:#ffb627}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f151b;--card:#18212a;--tx:#e8eef3;--mu:#93a3b1;--ln:#2b3844;--ac:#3cc4b7;--on:#06201e}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.45 Barlow,system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding:16px;display:grid;gap:16px}
+section,details{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:18px}
+h1{font-size:1.1rem;margin:0}h2,summary{font-size:1.05rem;font-weight:600;margin:0 0 10px;cursor:default}
+summary{cursor:pointer;margin:0}
+#relogio{font:600 clamp(4rem,19vw,8rem)/1 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums}
+.mu{color:var(--mu)}
+#prox{font-size:1.25rem;border-left:5px solid var(--hi);padding-left:12px;margin-top:12px}
+#etapas{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.et{border-top:5px solid var(--ln);padding-top:8px}
+.et b{display:block;font:600 2rem 'Barlow Condensed',sans-serif}
+.et.feito{border-color:var(--ac)}.et.atual{border-color:var(--hi)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:12px 0}
+label{display:grid;gap:4px;font-size:.9rem;color:var(--mu)}
+input,select{font:inherit;color:var(--tx);background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:8px;width:100%;min-width:0}
+input[type=checkbox]{width:auto;accent-color:var(--ac)}
+button{font:600 1rem Barlow,sans-serif;background:var(--ac);color:var(--on);border:0;border-radius:8px;padding:10px 14px;cursor:pointer}
+button.sec{background:none;color:var(--tx);border:1px solid var(--ln)}
+.linha{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.al{display:grid;grid-template-columns:1.2fr 90px 3fr;gap:8px;margin:8px 0;align-items:center}
+:focus-visible{outline:3px solid var(--hi)}
+@media(max-width:560px){#etapas{grid-template-columns:1fr 1fr}.al{grid-template-columns:1fr 90px}.al input.msg{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+<section>
+  <h1>Despertador de Ponto</h1>
+  <div id="relogio">--:--:--</div>
+  <div class="mu" id="data"></div>
+  <div id="prox" aria-live="polite"></div>
+</section>
+
+<section>
+  <h2 id="resumo"></h2>
+  <div id="etapas"></div>
+</section>
+
+<section>
+  <div class="linha">
+    <button id="ativar"></button>
+    <button class="sec" id="testar">Testar notificação</button>
+  </div>
+  <p class="mu" id="status" role="status"></p>
+</section>
+
+<details open>
+  <summary>Configurações</summary>
+  <div class="linha" style="margin-top:12px">
+    <select id="jornada" style="max-width:220px" aria-label="Jornada"></select>
+    <button class="sec" id="nova">Nova jornada</button>
+    <button class="sec" id="excluir">Excluir</button>
+  </div>
+  <div class="grid">
+    <label>Nome da jornada<input data-k="nome"></label>
+    <label>Carga horária diária<input type="time" data-k="carga"></label>
+    <label>Entrada<input type="time" data-k="entrada"></label>
+    <label>Saída para intervalo<input type="time" data-k="pausa"></label>
+    <label>Duração do intervalo (min)<input type="number" min="0" data-k="intervalo"></label>
+    <label>Retorno do intervalo<input type="time" data-k="retorno"></label>
+    <label>Saída final<input type="time" data-k="saida"></label>
+  </div>
+  <div class="linha">
+    <button class="sec" id="auto">Recalcular saída automaticamente</button>
+    <span class="mu" id="modo"></span>
+  </div>
+  <p>Dias de trabalho</p>
+  <div class="linha" id="dias"></div>
+  <p>Alertas: ligado, antecedência em minutos e mensagem</p>
+  <div id="alertas"></div>
+  <div class="grid">
+    <label>Tópico do ntfy.sh<input id="topico"></label>
+    <label>Som no navegador<select id="som"><option value="1">Ligado</option><option value="0">Desligado</option></select></label>
+  </div>
+  <button class="sec" id="padrao">Restaurar padrão</button>
+</details>
+</main>
+
+<script>
+'use strict';
+/* ===== Dados e armazenamento ===== */
+const CHAVE = 'despertadorPonto.v1', NTFY = 'https://ntfy.sh';
+const ETAPAS = [['entrada','Entrada'],['pausa','Saída para intervalo'],['retorno','Retorno'],['saida','Saída final']];
+const $ = id => document.getElementById(id);
+
+const novaJornada = nome => ({
+  nome, carga:'08:00', entrada:'08:00', pausa:'12:00', intervalo:60,
+  retorno:'13:00', saida:'17:00', manual:false, dias:[1,2,3,4,5],
+  alertas: ETAPAS.map(([,n]) => ({on:true, antes:5, msg:'Hora de registrar o ponto: ' + n}))
+});
+const padrao = () => ({
+  topico: 'ponto-' + Array.from(crypto.getRandomValues(new Uint8Array(8)), b => (b%36).toString(36)).join(''),
+  som:true, ativo:false, atual:0, jornadas:[novaJornada('Padrão')], agendados:{}
+});
+let S;
+try { S = {...padrao(), ...JSON.parse(localStorage.getItem(CHAVE))}; } catch { S = padrao(); }
+const salvar = () => { try { localStorage.setItem(CHAVE, JSON.stringify(S)); } catch {} };
+const J = () => S.jornadas[S.atual];
+
+/* ===== Cálculos ===== */
+const min = h => { const [a,b] = h.split(':').map(Number); return a*60 + b; };
+const hhmm = m => { m = ((m%1440)+1440)%1440; return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m%60).padStart(2,'0'); };
+const dif = (a,b) => (min(b) - min(a) + 1440) % 1440;   // funciona em turno que vira a noite
+
+function calcular(campo){
+  const j = J();
+  if (campo === 'retorno') j.intervalo = dif(j.pausa, j.retorno);
+  else j.retorno = hhmm(min(j.pausa) + Number(j.intervalo));
+  if (!j.manual) j.saida = hhmm(min(j.retorno) + Math.max(0, min(j.carga) - dif(j.entrada, j.pausa)));
+}
+
+/* Marcações de um dia (d = 0 é hoje) */
+function doDia(d){
+  const j = J(), base = new Date(); base.setHours(0,0,0,0); base.setDate(base.getDate()+d);
+  if (!j.dias.includes(base.getDay())) return [];
+  let ant = -1, extra = 0;
+  return ETAPAS.map(([k,nome], i) => {
+    let m = min(j[k]); if (m + extra < ant) extra += 1440; ant = m += extra;
+    const hora = new Date(base); hora.setMinutes(m);
+    const al = j.alertas[i];
+    const data = `${base.getFullYear()}${base.getMonth()+1}-${base.getDate()}`;
+    return {i, nome, hora, al, aviso:new Date(hora - al.antes*60000), seq:`dp-${data}-${i}`};
+  });
+}
+const eventos = () => [-1,0,1,2,3,4,5,6,7].flatMap(doDia);
+
+/* ===== ntfy.sh ===== */
+const status = t => $('status').textContent = t;
+async function publicar(extra){
+  const r = await fetch(NTFY, {method:'POST', body:JSON.stringify({
+    topic:S.topico, title:'Despertador de Ponto', priority:4, tags:['alarm_clock'], ...extra})});
+  if (!r.ok) throw new Error(r.status === 429 ? 'limite de mensagens do ntfy.sh atingido' : 'erro ' + r.status);
+}
+
+/* Agenda no servidor do ntfy os avisos das próximas 72 h.
+   Assim eles chegam ao celular mesmo com esta página fechada. */
+let fila = Promise.resolve(), espera;
+const sincronizar = () => fila = fila.then(async () => {
+  const agora = Date.now(), alvo = {};
+  if (S.ativo) eventos().forEach(e => {
+    const t = e.aviso.getTime();
+    if (e.al.on && t > agora + 15000 && t < agora + 71.5*3600000)
+      alvo[e.seq] = {t, topico:S.topico, msg:`${e.al.msg} (${hhmm(e.hora.getHours()*60+e.hora.getMinutes())})`};
+  });
+  try {
+    for (const [seq,a] of Object.entries(S.agendados)) {
+      const n = alvo[seq];
+      if (a.t > agora && (!n || n.topico !== a.topico)) {
+        const r = await fetch(`${NTFY}/${encodeURIComponent(a.topico)}/${seq}`, {method:'DELETE'});
+        if (!r.ok) throw new Error('não foi possível cancelar (' + r.status + ')');
+      }
+      if (!n || a.t <= agora) { delete S.agendados[seq]; salvar(); }
+    }
+    for (const [seq,n] of Object.entries(alvo)) {
+      if (JSON.stringify(S.agendados[seq]) === JSON.stringify(n)) continue;
+      await publicar({message:n.msg, delay:String(Math.floor(n.t/1000)), sequence_id:seq});
+      S.agendados[seq] = n; salvar();
+    }
+    const q = Object.keys(alvo).length;
+    status(S.ativo ? `${q} aviso(s) agendado(s) no ntfy para as próximas 72 h. Abra a página ao menos a cada 2 dias para renovar.`
+                   : 'Avisos no celular desativados.');
+  } catch (e) { status('Falha no ntfy: ' + e.message + '. Verifique a conexão; tentarei novamente.'); }
+});
+const reagendar = () => { clearTimeout(espera); espera = setTimeout(sincronizar, 4000); };
+
+/* ===== Som ===== */
+let audio;
+const destravar = () => { audio ||= new AudioContext(); audio.resume(); };
+function bipe(){
+  if (!S.som || !audio) return;
+  for (let n=0; n<6; n++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + n*.4;
+    o.frequency.value = n%2 ? 660 : 880; g.gain.value = .25;
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t+.25);
+  }
+}
+addEventListener('pointerdown', destravar);
+
+/* ===== Tela ===== */
+const tocados = new Set();
+function tique(){
+  const agora = new Date(), evs = eventos();
+  $('relogio').textContent = agora.toLocaleTimeString('pt-BR');
+  $('data').textContent = agora.toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long'});
+
+  evs.forEach(e => {
+    const id = e.seq + e.aviso.getTime(), atraso = agora - e.aviso;
+    if (e.al.on && atraso >= 0 && atraso < 60000 && !tocados.has(id)) {
+      tocados.add(id); bipe(); status('🔔 ' + e.al.msg);
+    }
+  });
+
+  const p = evs.find(e => e.hora > agora);
+  if (p) {
+    const al = evs.find(e => e.al.on && e.aviso > agora);
+    let txt = 'Sem alertas ligados';
+    if (al) { const s = Math.ceil((al.aviso - agora)/1000);
+      txt = `Próximo alerta em ${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s/60)%60).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`; }
+    const quando = p.hora.toDateString() === agora.toDateString() ? '' : ' de ' + p.hora.toLocaleDateString('pt-BR',{weekday:'long'});
+    $('prox').innerHTML = `<b>${p.nome}</b> às ${p.hora.toLocaleTimeString('pt-BR').slice(0,5)}${quando}<br><span class="mu">${txt}</span>`;
+  } else $('prox').textContent = 'Marque ao menos um dia de trabalho.';
+
+  /* Jornada em andamento (inclusive a iniciada ontem) ou a de hoje */
+  const ontem = doDia(-1), hoje = ontem.length && ontem[3].hora > agora ? ontem : doDia(0);
+  const feitos = hoje.filter(e => e.hora <= agora).length;
+  const fase = !hoje.length ? 'Hoje é folga' : ['Antes da entrada','Trabalhando','No intervalo','Trabalhando','Jornada encerrada'][feitos];
+  $('resumo').textContent = `${fase}. Carga diária: ${J().carga.replace(':','h')}`;
+  $('etapas').innerHTML = ETAPAS.map(([k,n],i) =>
+    `<div class="et ${i<feitos?'feito':''} ${i===feitos?'atual':''}">${n}<b>${J()[k]}</b></div>`).join('');
+}
+
+function preencher(){
+  const j = J();
+  $('jornada').replaceChildren(...S.jornadas.map((x,i) => new Option(x.nome, i, false, i===S.atual)));
+  document.querySelectorAll('[data-k]').forEach(el => { if (el !== document.activeElement) el.value = j[el.dataset.k]; });
+  $('modo').textContent = j.manual ? 'Saída ajustada manualmente' : 'Saída automática';
+  $('topico').value = S.topico; $('som').value = S.som ? 1 : 0;
+  $('ativar').textContent = S.ativo ? 'Desativar avisos no celular' : 'Ativar avisos no celular';
+}
+function montar(){
+  $('dias').innerHTML = 'Dom Seg Ter Qua Qui Sex Sáb'.split(' ').map((d,i) =>
+    `<label class="linha"><input type="checkbox" data-dia="${i}" ${J().dias.includes(i)?'checked':''}>${d}</label>`).join('');
+  $('alertas').replaceChildren(...J().alertas.map((a,i) => {
+    const div = document.createElement('div'); div.className = 'al';
+    div.innerHTML = `<label class="linha"><input type="checkbox" data-a="on" data-i="${i}">${ETAPAS[i][1]}</label>
+      <input type="number" min="0" max="120" data-a="antes" data-i="${i}" aria-label="Antecedência em minutos">
+      <input class="msg" data-a="msg" data-i="${i}" aria-label="Mensagem">`;
+    const [c,n,m] = div.querySelectorAll('input'); c.checked = a.on; n.value = a.antes; m.value = a.msg;
+    return div;
+  }));
+  preencher();
+}
+function mudou(){ salvar(); preencher(); tique(); reagendar(); }
+
+/* ===== Eventos ===== */
+document.querySelector('details').addEventListener('change', ev => {
+  const el = ev.target, j = J(), d = el.dataset;
+  if (d.k) {
+    if (el.value === '') return preencher();
+    j[d.k] = el.value;
+    if (d.k === 'saida') j.manual = true;
+    else if (d.k !== 'nome') calcular(d.k);
+  } else if (d.a) {
+    j.alertas[d.i][d.a] = d.a === 'on' ? el.checked : d.a === 'antes' ? Math.max(0, Number(el.value)) : el.value;
+  } else if (d.dia) {
+    j.dias = [...document.querySelectorAll('[data-dia]:checked')].map(x => Number(x.dataset.dia));
+  } else if (el.id === 'topico') {
+    const t = el.value.trim();
+    if (/^[\w-]{1,64}$/.test(t)) S.topico = t; else status('Tópico inválido: use letras, números, - ou _.');
+  } else if (el.id === 'som') S.som = el.value === '1';
+  else if (el.id === 'jornada') { S.atual = Number(el.value); salvar(); montar(); }
+  mudou();
+});
+$('auto').onclick = () => { J().manual = false; calcular(); mudou(); };
+$('nova').onclick = () => { S.jornadas.push(novaJornada('Jornada ' + (S.jornadas.length+1))); S.atual = S.jornadas.length-1; montar(); mudou(); };
+$('excluir').onclick = () => {
+  if (S.jornadas.length < 2 || !confirm('Excluir esta jornada?')) return;
+  S.jornadas.splice(S.atual,1); S.atual = 0; montar(); mudou();
+};
+$('padrao').onclick = () => {
+  if (!confirm('Restaurar horários e mensagens padrão? O tópico será mantido.')) return;
+  S = {...padrao(), topico:S.topico, ativo:S.ativo, agendados:S.agendados}; montar(); mudou();
+};
+$('ativar').onclick = () => { S.ativo = !S.ativo; salvar(); preencher(); status('Atualizando…'); sincronizar(); };
+$('testar').onclick = async () => {
+  destravar(); bipe();
+  try { await publicar({message:'Teste: as notificações estão funcionando.'}); status('Teste enviado para o tópico ' + S.topico); }
+  catch (e) { status('Falha no teste: ' + e.message); }
+};
+
+salvar(); montar(); tique(); sincronizar();
+setInterval(tique, 1000);
+setInterval(sincronizar, 15*60000);
+</script>
+</body>
+</html>
